@@ -19,7 +19,7 @@ tazarak.me/
 │   ├── Controllers/  # API controllers
 │   ├── Models/       # Data models
 │   ├── Services/     # Business logic
-│   └── appsettings.json.example  # Configuration template
+│   └── 1.Host/appsettings.json  # Non-secret config only (secrets go in user secrets / env vars)
 └── README.md
 ```
 
@@ -49,39 +49,21 @@ tazarak.me/
 cd backend
 ```
 
-### 2. Configure MongoDB Connection
+### 2. Configure Secrets
 
-Copy the example configuration file:
+`appsettings.json` is committed and holds **no secrets**: the connection string and SMTP fields are left empty.
+Put real values in .NET user secrets for local development (stored outside the repo):
 
 ```bash
-# Windows PowerShell
-Copy-Item appsettings.json.example appsettings.json
-
-# Linux/Mac
-cp appsettings.json.example appsettings.json
+cd backend/1.Host
+dotnet user-secrets set "ConnectionStrings:MongoDB" "mongodb+srv://<user>:<password>@<cluster>.mongodb.net/tazarak-me?retryWrites=true&w=majority"
+dotnet user-secrets set "EmailSettings:SmtpUsername" "<your-email@gmail.com>"
+dotnet user-secrets set "EmailSettings:SmtpPassword" "<gmail-app-password>"
+dotnet user-secrets set "EmailSettings:FromEmail" "<your-email@gmail.com>"
+dotnet user-secrets set "EmailSettings:AdminEmail" "<your-email@gmail.com>"
 ```
 
-Edit `appsettings.json` and add your MongoDB connection string:
-
-```json
-{
-  "ConnectionStrings": {
-    "MongoDB": "mongodb+srv://username:password@cluster.mongodb.net/tazarak-me?retryWrites=true&w=majority"
-  },
-  "MongoDb": {
-    "DatabaseName": "tazarak-me"
-  },
-  "EmailSettings": {
-    "SmtpHost": "smtp.gmail.com",
-    "SmtpPort": "587",
-    "SmtpUsername": "your-email@gmail.com",
-    "SmtpPassword": "your-app-password",
-    "FromEmail": "your-email@gmail.com",
-    "FromName": "Portfolio Contact",
-    "AdminEmail": "your-email@gmail.com"
-  }
-}
-```
+If no MongoDB connection string is set, the API falls back to `mongodb://localhost:27017`.
 
 ### 3. Restore and Build
 
@@ -111,32 +93,26 @@ http://localhost:5000/swagger
 
 ### Important: Credentials Security
 
-The `appsettings.json` file is excluded from version control (`.gitignore`). Never commit actual credentials.
+Never put real credentials in `appsettings.json` or `appsettings.*.json`. Those files are committed and this repository is public.
+`appsettings.Development.json` and `appsettings.Local.json` are git-ignored for local overrides, but prefer user secrets.
 
-### Option 1: appsettings.json (Development)
+### Local development: .NET User Secrets
 
-1. Copy `appsettings.json.example` to `appsettings.json`
-2. Edit with your actual credentials
+The project already has a `UserSecretsId`, so values set with `dotnet user-secrets set` (see Quick Start) are loaded automatically when `ASPNETCORE_ENVIRONMENT=Development`.
+List them with `dotnet user-secrets list`.
 
-### Option 2: .NET User Secrets (Recommended for Development)
+### Production: Environment Variables
 
-```bash
-dotnet user-secrets init
-dotnet user-secrets set "ConnectionStrings:MongoDB" "your-connection-string"
-dotnet user-secrets set "EmailSettings:SmtpUsername" "your-email@gmail.com"
-dotnet user-secrets set "EmailSettings:SmtpPassword" "your-app-password"
-```
-
-### Option 3: Environment Variables (Production)
-
-Set environment variables:
+Set these on the host (use double underscore `__` for nested keys):
 - `ConnectionStrings__MongoDB`
 - `EmailSettings__SmtpUsername`
 - `EmailSettings__SmtpPassword`
 - `EmailSettings__FromEmail`
 - `EmailSettings__AdminEmail`
 
-**Note**: Use double underscore (`__`) for nested configuration keys.
+### If a secret is ever committed
+
+Removing it in a later commit does not remove it from git history. Rotate it immediately (MongoDB Atlas: Database Access → edit user → new password; Gmail: revoke the app password and create a new one).
 
 ### Gmail App Password Setup
 
@@ -267,7 +243,7 @@ Response:
 2. Sign up for free (M0 tier is free forever)
 3. Create a cluster
 4. Get connection string
-5. Update `appsettings.json` with connection string
+5. Set the connection string with `dotnet user-secrets` or the `ConnectionStrings__MongoDB` environment variable
 
 ### Option 2: Docker MongoDB Container
 
@@ -376,7 +352,7 @@ Update the CORS policy in `Program.cs` if deploying to different URLs.
 ### Application Won't Start
 
 1. Check if port 5000/5001 is already in use
-2. Verify MongoDB connection string in `appsettings.json`
+2. Verify the MongoDB connection string (`dotnet user-secrets list` or `ConnectionStrings__MongoDB`)
 3. Check logs for error messages
 
 ### Swagger Not Loading
@@ -415,7 +391,7 @@ Contributions are welcome! Please ensure:
 For issues or questions:
 1. Check the Swagger UI for API documentation
 2. Review error logs in the console
-3. Verify configuration in `appsettings.json`
+3. Verify `EmailSettings` values in user secrets or environment variables
 
 ---
 
