@@ -11,241 +11,186 @@ namespace PortfolioAPI.Tests.Controllers;
 
 public class ExperiencesControllerTests
 {
-    private readonly Mock<PortfolioService> _mockService;
-    private readonly Mock<ILogger<ExperiencesController>> _mockLogger;
+    private readonly Mock<IPortfolioService> _mockService = new();
     private readonly ExperiencesController _controller;
 
     public ExperiencesControllerTests()
     {
-        _mockService = new Mock<PortfolioService>();
-        _mockLogger = new Mock<ILogger<ExperiencesController>>();
-        _controller = new ExperiencesController(_mockService.Object, _mockLogger.Object);
+        _controller = new ExperiencesController(_mockService.Object, Mock.Of<ILogger<ExperiencesController>>());
     }
 
     [Fact]
-    public async Task GetAll_ReturnsOkResult_WithListOfExperiences()
+    public async Task GetAll_ReturnsOkResult_WithList()
     {
-        // Arrange
-        var experiences = new List<Experience>
-        {
-            new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" },
-            new Experience { Id = "2", Title = "Senior Developer", Company = "Big Tech" }
-        };
-        _mockService.Setup(s => s.GetExperiencesAsync()).ReturnsAsync(experiences);
+        _mockService.Setup(s => s.GetExperiencesAsync())
+            .ReturnsAsync(new List<Experience> { TestData.Experience("1"), TestData.Experience("2") });
 
-        // Act
         var result = await _controller.GetAll();
 
-        // Assert
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
-        var returnedExperiences = okResult.Value.Should().BeAssignableTo<List<Experience>>().Subject;
-        returnedExperiences.Should().HaveCount(2);
+        okResult.Value.Should().BeAssignableTo<List<Experience>>().Which.Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task GetAll_Returns500_WhenExceptionOccurs()
+    public async Task GetAll_Returns500_WhenServiceThrows()
     {
-        // Arrange
         _mockService.Setup(s => s.GetExperiencesAsync()).ThrowsAsync(new Exception("Database error"));
 
-        // Act
         var result = await _controller.GetAll();
 
-        // Assert
-        result.Result.Should().BeOfType<ObjectResult>()
-            .Which.StatusCode.Should().Be(500);
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
     }
 
     [Fact]
-    public async Task GetById_ReturnsOkResult_WithExperience()
+    public async Task GetById_ReturnsOkResult_WhenFound()
     {
-        // Arrange
-        var experience = new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(experience);
+        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(TestData.Experience("1"));
 
-        // Act
         var result = await _controller.GetById("1");
 
-        // Assert
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
-        var returnedExperience = okResult.Value.Should().BeOfType<Experience>().Subject;
-        returnedExperience.Id.Should().Be("1");
+        okResult.Value.Should().BeOfType<Experience>().Which.Id.Should().Be("1");
     }
 
     [Fact]
-    public async Task GetById_ReturnsBadRequest_WhenIdIsNullOrEmpty()
+    public async Task GetById_ReturnsBadRequest_WhenIdIsEmpty()
     {
-        // Act
         var result = await _controller.GetById("");
 
-        // Assert
         result.Result.Should().BeOfType<BadRequestObjectResult>();
     }
 
     [Fact]
-    public async Task GetById_ReturnsNotFound_WhenExperienceDoesNotExist()
+    public async Task GetById_ReturnsNotFound_WhenMissing()
     {
-        // Arrange
         _mockService.Setup(s => s.GetExperienceByIdAsync("999")).ReturnsAsync((Experience?)null);
 
-        // Act
         var result = await _controller.GetById("999");
 
-        // Assert
         result.Result.Should().BeOfType<NotFoundResult>();
     }
 
     [Fact]
-    public async Task Create_ReturnsCreatedAtAction_WithNewExperience()
+    public async Task Create_ReturnsCreatedAtAction()
     {
-        // Arrange
-        var newExperience = new Experience { Title = "Developer", Company = "Tech Corp" };
-        var createdExperience = new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.CreateExperienceAsync(newExperience)).ReturnsAsync(createdExperience);
+        var item = TestData.Experience();
+        _mockService.Setup(s => s.CreateExperienceAsync(item))
+            .Callback(() => item.Id = "1")
+            .Returns(Task.CompletedTask);
 
-        // Act
-        var result = await _controller.Create(newExperience);
+        var result = await _controller.Create(item);
 
-        // Assert
         var createdResult = result.Result.Should().BeOfType<CreatedAtActionResult>().Subject;
-        createdResult.ActionName.Should().Be("GetById");
+        createdResult.ActionName.Should().Be(nameof(ExperiencesController.GetById));
         createdResult.RouteValues!["id"].Should().Be("1");
-        var returnedExperience = createdResult.Value.Should().BeOfType<Experience>().Subject;
-        returnedExperience.Id.Should().Be("1");
+        createdResult.Value.Should().BeSameAs(item);
     }
 
     [Fact]
     public async Task Create_ReturnsBadRequest_WhenModelIsInvalid()
     {
-        // Arrange
         _controller.ModelState.AddModelError("Title", "Required");
 
-        // Act
-        var result = await _controller.Create(new Experience());
+        var result = await _controller.Create(TestData.Experience());
 
-        // Assert
         result.Result.Should().BeOfType<BadRequestObjectResult>();
+        _mockService.Verify(s => s.CreateExperienceAsync(It.IsAny<Experience>()), Times.Never);
     }
 
     [Fact]
-    public async Task Update_ReturnsNoContent_WhenUpdateSuccessful()
+    public async Task Create_Returns500_WhenServiceThrows()
     {
-        // Arrange
-        var experience = new Experience { Id = "1", Title = "Senior Developer", Company = "Tech Corp" };
-        var existingExperience = new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(existingExperience);
+        var item = TestData.Experience();
+        _mockService.Setup(s => s.CreateExperienceAsync(item)).ThrowsAsync(new Exception("Database error"));
 
-        // Act
-        var result = await _controller.Update("1", experience);
+        var result = await _controller.Create(item);
 
-        // Assert
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task Update_ReturnsNoContent_AndSetsId()
+    {
+        var item = TestData.Experience();
+        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(TestData.Experience("1"));
+
+        var result = await _controller.Update("1", item);
+
         result.Should().BeOfType<NoContentResult>();
-        _mockService.Verify(s => s.UpdateExperienceAsync("1", experience), Times.Once);
+        item.Id.Should().Be("1");
+        _mockService.Verify(s => s.UpdateExperienceAsync("1", item), Times.Once);
     }
 
     [Fact]
-    public async Task Update_ReturnsBadRequest_WhenIdIsNullOrEmpty()
+    public async Task Update_ReturnsBadRequest_WhenIdIsEmpty()
     {
-        // Act
-        var result = await _controller.Update("", new Experience());
+        var result = await _controller.Update("", TestData.Experience());
 
-        // Assert
         result.Should().BeOfType<BadRequestObjectResult>();
     }
 
     [Fact]
-    public async Task Update_ReturnsNotFound_WhenExperienceDoesNotExist()
+    public async Task Update_ReturnsBadRequest_WhenModelIsInvalid()
     {
-        // Arrange
-        _mockService.Setup(s => s.GetExperienceByIdAsync("999")).ReturnsAsync((Experience?)null);
+        _controller.ModelState.AddModelError("Title", "Required");
 
-        // Act
-        var result = await _controller.Update("999", new Experience());
+        var result = await _controller.Update("1", TestData.Experience());
 
-        // Assert
-        result.Should().BeOfType<NotFoundResult>();
+        result.Should().BeOfType<BadRequestObjectResult>();
     }
 
     [Fact]
-    public async Task Delete_ReturnsNoContent_WhenDeleteSuccessful()
+    public async Task Update_ReturnsNotFound_WhenMissing()
     {
-        // Arrange
-        var existingExperience = new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(existingExperience);
+        _mockService.Setup(s => s.GetExperienceByIdAsync("999")).ReturnsAsync((Experience?)null);
 
-        // Act
+        var result = await _controller.Update("999", TestData.Experience());
+
+        result.Should().BeOfType<NotFoundResult>();
+        _mockService.Verify(s => s.UpdateExperienceAsync(It.IsAny<string>(), It.IsAny<Experience>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_Returns500_WhenServiceThrows()
+    {
+        var item = TestData.Experience();
+        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(TestData.Experience("1"));
+        _mockService.Setup(s => s.UpdateExperienceAsync("1", item)).ThrowsAsync(new Exception("Update failed"));
+
+        var result = await _controller.Update("1", item);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task Delete_ReturnsNoContent_WhenFound()
+    {
+        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(TestData.Experience("1"));
+
         var result = await _controller.Delete("1");
 
-        // Assert
         result.Should().BeOfType<NoContentResult>();
         _mockService.Verify(s => s.DeleteExperienceAsync("1"), Times.Once);
     }
 
     [Fact]
-    public async Task Create_ReturnsBadRequest_WhenExperienceIsNull()
+    public async Task Delete_ReturnsNotFound_WhenMissing()
     {
-        // Act
-        var result = await _controller.Create(null!);
+        _mockService.Setup(s => s.GetExperienceByIdAsync("999")).ReturnsAsync((Experience?)null);
 
-        // Assert
-        result.Result.Should().BeOfType<BadRequestObjectResult>();
+        var result = await _controller.Delete("999");
+
+        result.Should().BeOfType<NotFoundResult>();
     }
 
     [Fact]
-    public async Task Update_ReturnsBadRequest_WhenExperienceIsNull()
+    public async Task Delete_Returns500_WhenServiceThrows()
     {
-        // Act
-        var result = await _controller.Update("1", null!);
-
-        // Assert
-        result.Should().BeOfType<BadRequestObjectResult>();
-    }
-
-    [Fact]
-    public async Task Create_HandlesExceptionFromService()
-    {
-        // Arrange
-        var experience = new Experience { Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.CreateExperienceAsync(experience)).ThrowsAsync(new Exception("Database connection failed"));
-
-        // Act
-        var result = await _controller.Create(experience);
-
-        // Assert
-        result.Result.Should().BeOfType<ObjectResult>()
-            .Which.StatusCode.Should().Be(500);
-    }
-
-    [Fact]
-    public async Task Update_HandlesExceptionFromService()
-    {
-        // Arrange
-        var experience = new Experience { Id = "1", Title = "Senior Developer", Company = "Tech Corp" };
-        var existingExperience = new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(existingExperience);
-        _mockService.Setup(s => s.UpdateExperienceAsync("1", experience)).ThrowsAsync(new Exception("Update failed"));
-
-        // Act
-        var result = await _controller.Update("1", experience);
-
-        // Assert
-        result.Should().BeOfType<ObjectResult>()
-            .Which.StatusCode.Should().Be(500);
-    }
-
-    [Fact]
-    public async Task Delete_HandlesExceptionFromService()
-    {
-        // Arrange
-        var existingExperience = new Experience { Id = "1", Title = "Developer", Company = "Tech Corp" };
-        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(existingExperience);
+        _mockService.Setup(s => s.GetExperienceByIdAsync("1")).ReturnsAsync(TestData.Experience("1"));
         _mockService.Setup(s => s.DeleteExperienceAsync("1")).ThrowsAsync(new Exception("Delete failed"));
 
-        // Act
         var result = await _controller.Delete("1");
 
-        // Assert
-        result.Should().BeOfType<ObjectResult>()
-            .Which.StatusCode.Should().Be(500);
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
     }
 }

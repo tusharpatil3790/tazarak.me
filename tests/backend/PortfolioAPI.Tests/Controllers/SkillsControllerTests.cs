@@ -11,111 +11,186 @@ namespace PortfolioAPI.Tests.Controllers;
 
 public class SkillsControllerTests
 {
-    private readonly Mock<PortfolioService> _mockService;
-    private readonly Mock<ILogger<SkillsController>> _mockLogger;
+    private readonly Mock<IPortfolioService> _mockService = new();
     private readonly SkillsController _controller;
 
     public SkillsControllerTests()
     {
-        _mockService = new Mock<PortfolioService>();
-        _mockLogger = new Mock<ILogger<SkillsController>>();
-        _controller = new SkillsController(_mockService.Object, _mockLogger.Object);
+        _controller = new SkillsController(_mockService.Object, Mock.Of<ILogger<SkillsController>>());
     }
 
     [Fact]
-    public async Task GetAll_ReturnsOkResult_WithListOfSkills()
+    public async Task GetAll_ReturnsOkResult_WithList()
     {
-        // Arrange
-        var skills = new List<Skill>
-        {
-            new Skill { Id = "1", Name = "C#", Proficiency = 90 },
-            new Skill { Id = "2", Name = "JavaScript", Proficiency = 85 }
-        };
-        _mockService.Setup(s => s.GetSkillsAsync()).ReturnsAsync(skills);
+        _mockService.Setup(s => s.GetSkillsAsync())
+            .ReturnsAsync(new List<Skill> { TestData.Skill("1"), TestData.Skill("2") });
 
-        // Act
         var result = await _controller.GetAll();
 
-        // Assert
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
-        var returnedSkills = okResult.Value.Should().BeAssignableTo<List<Skill>>().Subject;
-        returnedSkills.Should().HaveCount(2);
+        okResult.Value.Should().BeAssignableTo<List<Skill>>().Which.Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task GetById_ReturnsOkResult_WithSkill()
+    public async Task GetAll_Returns500_WhenServiceThrows()
     {
-        // Arrange
-        var skill = new Skill { Id = "1", Name = "C#", Proficiency = 90 };
-        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(skill);
+        _mockService.Setup(s => s.GetSkillsAsync()).ThrowsAsync(new Exception("Database error"));
 
-        // Act
+        var result = await _controller.GetAll();
+
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task GetById_ReturnsOkResult_WhenFound()
+    {
+        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(TestData.Skill("1"));
+
         var result = await _controller.GetById("1");
 
-        // Assert
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
-        var returnedSkill = okResult.Value.Should().BeOfType<Skill>().Subject;
-        returnedSkill.Id.Should().Be("1");
+        okResult.Value.Should().BeOfType<Skill>().Which.Id.Should().Be("1");
     }
 
     [Fact]
-    public async Task GetById_ReturnsNotFound_WhenSkillDoesNotExist()
+    public async Task GetById_ReturnsBadRequest_WhenIdIsEmpty()
     {
-        // Arrange
+        var result = await _controller.GetById("");
+
+        result.Result.Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async Task GetById_ReturnsNotFound_WhenMissing()
+    {
         _mockService.Setup(s => s.GetSkillByIdAsync("999")).ReturnsAsync((Skill?)null);
 
-        // Act
         var result = await _controller.GetById("999");
 
-        // Assert
         result.Result.Should().BeOfType<NotFoundResult>();
     }
 
     [Fact]
-    public async Task Create_ReturnsCreatedAtAction_WithNewSkill()
+    public async Task Create_ReturnsCreatedAtAction()
     {
-        // Arrange
-        var newSkill = new Skill { Name = "C#", Proficiency = 90 };
-        var createdSkill = new Skill { Id = "1", Name = "C#", Proficiency = 90 };
-        _mockService.Setup(s => s.CreateSkillAsync(newSkill)).ReturnsAsync(createdSkill);
+        var item = TestData.Skill();
+        _mockService.Setup(s => s.CreateSkillAsync(item))
+            .Callback(() => item.Id = "1")
+            .Returns(Task.CompletedTask);
 
-        // Act
-        var result = await _controller.Create(newSkill);
+        var result = await _controller.Create(item);
 
-        // Assert
         var createdResult = result.Result.Should().BeOfType<CreatedAtActionResult>().Subject;
-        createdResult.ActionName.Should().Be("GetById");
+        createdResult.ActionName.Should().Be(nameof(SkillsController.GetById));
         createdResult.RouteValues!["id"].Should().Be("1");
+        createdResult.Value.Should().BeSameAs(item);
     }
 
     [Fact]
-    public async Task Update_ReturnsNoContent_WhenUpdateSuccessful()
+    public async Task Create_ReturnsBadRequest_WhenModelIsInvalid()
     {
-        // Arrange
-        var skill = new Skill { Id = "1", Name = "C#", Proficiency = 95 };
-        var existingSkill = new Skill { Id = "1", Name = "C#", Proficiency = 90 };
-        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(existingSkill);
+        _controller.ModelState.AddModelError("Name", "Required");
 
-        // Act
-        var result = await _controller.Update("1", skill);
+        var result = await _controller.Create(TestData.Skill());
 
-        // Assert
+        result.Result.Should().BeOfType<BadRequestObjectResult>();
+        _mockService.Verify(s => s.CreateSkillAsync(It.IsAny<Skill>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Create_Returns500_WhenServiceThrows()
+    {
+        var item = TestData.Skill();
+        _mockService.Setup(s => s.CreateSkillAsync(item)).ThrowsAsync(new Exception("Database error"));
+
+        var result = await _controller.Create(item);
+
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task Update_ReturnsNoContent_AndSetsId()
+    {
+        var item = TestData.Skill();
+        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(TestData.Skill("1"));
+
+        var result = await _controller.Update("1", item);
+
         result.Should().BeOfType<NoContentResult>();
-        _mockService.Verify(s => s.UpdateSkillAsync("1", skill), Times.Once);
+        item.Id.Should().Be("1");
+        _mockService.Verify(s => s.UpdateSkillAsync("1", item), Times.Once);
     }
 
     [Fact]
-    public async Task Delete_ReturnsNoContent_WhenDeleteSuccessful()
+    public async Task Update_ReturnsBadRequest_WhenIdIsEmpty()
     {
-        // Arrange
-        var existingSkill = new Skill { Id = "1", Name = "C#", Proficiency = 90 };
-        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(existingSkill);
+        var result = await _controller.Update("", TestData.Skill());
 
-        // Act
+        result.Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async Task Update_ReturnsBadRequest_WhenModelIsInvalid()
+    {
+        _controller.ModelState.AddModelError("Name", "Required");
+
+        var result = await _controller.Update("1", TestData.Skill());
+
+        result.Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async Task Update_ReturnsNotFound_WhenMissing()
+    {
+        _mockService.Setup(s => s.GetSkillByIdAsync("999")).ReturnsAsync((Skill?)null);
+
+        var result = await _controller.Update("999", TestData.Skill());
+
+        result.Should().BeOfType<NotFoundResult>();
+        _mockService.Verify(s => s.UpdateSkillAsync(It.IsAny<string>(), It.IsAny<Skill>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_Returns500_WhenServiceThrows()
+    {
+        var item = TestData.Skill();
+        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(TestData.Skill("1"));
+        _mockService.Setup(s => s.UpdateSkillAsync("1", item)).ThrowsAsync(new Exception("Update failed"));
+
+        var result = await _controller.Update("1", item);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task Delete_ReturnsNoContent_WhenFound()
+    {
+        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(TestData.Skill("1"));
+
         var result = await _controller.Delete("1");
 
-        // Assert
         result.Should().BeOfType<NoContentResult>();
         _mockService.Verify(s => s.DeleteSkillAsync("1"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_ReturnsNotFound_WhenMissing()
+    {
+        _mockService.Setup(s => s.GetSkillByIdAsync("999")).ReturnsAsync((Skill?)null);
+
+        var result = await _controller.Delete("999");
+
+        result.Should().BeOfType<NotFoundResult>();
+    }
+
+    [Fact]
+    public async Task Delete_Returns500_WhenServiceThrows()
+    {
+        _mockService.Setup(s => s.GetSkillByIdAsync("1")).ReturnsAsync(TestData.Skill("1"));
+        _mockService.Setup(s => s.DeleteSkillAsync("1")).ThrowsAsync(new Exception("Delete failed"));
+
+        var result = await _controller.Delete("1");
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
     }
 }

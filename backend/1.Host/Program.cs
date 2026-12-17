@@ -36,7 +36,12 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 // MongoDB Configuration
-var mongoConnectionString = builder.Configuration.GetConnectionString("MongoDB") ?? "mongodb://localhost:27017";
+// Secrets come from user secrets (Development) or the ConnectionStrings__MongoDB environment variable.
+var mongoConnectionString = builder.Configuration.GetConnectionString("MongoDB");
+if (string.IsNullOrWhiteSpace(mongoConnectionString))
+{
+    mongoConnectionString = "mongodb://localhost:27017";
+}
 Console.WriteLine("[startup] MongoDB connection string read (length=" + (mongoConnectionString?.Length ?? 0) + ")");
 try
 {
@@ -50,10 +55,9 @@ try
 catch (Exception ex)
 {
     Console.Error.WriteLine($"[startup][ERROR] Failed to create MongoDB client: {ex}");
-    Console.Error.WriteLine($"[startup][ERROR] Connection string: {mongoConnectionString}");
     throw;
 }
-builder.Services.AddScoped<PortfolioAPI.Services.PortfolioService>();
+builder.Services.AddScoped<PortfolioAPI.Services.IPortfolioService, PortfolioAPI.Services.PortfolioService>();
 
 // Email Service Configuration
 builder.Services.AddScoped<PortfolioAPI.Services.IEmailService, PortfolioAPI.Services.EmailService>();

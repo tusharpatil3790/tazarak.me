@@ -8,10 +8,10 @@ namespace PortfolioAPI.Controllers
     [Route("api/[controller]")]
     public class SkillsController : ControllerBase
     {
-        private readonly PortfolioService _service;
+        private readonly IPortfolioService _service;
         private readonly ILogger<SkillsController> _logger;
 
-        public SkillsController(PortfolioService service, ILogger<SkillsController> logger)
+        public SkillsController(IPortfolioService service, ILogger<SkillsController> logger)
         {
             _service = service;
             _logger = logger;
