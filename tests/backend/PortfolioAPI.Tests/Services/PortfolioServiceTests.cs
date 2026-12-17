@@ -1,7 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
-using Moq;
 using MongoDB.Driver;
+using Moq;
 using PortfolioAPI.Models;
 using PortfolioAPI.Services;
 using Xunit;
@@ -10,446 +10,281 @@ namespace PortfolioAPI.Tests.Services;
 
 public class PortfolioServiceTests
 {
-    private readonly Mock<IMongoClient> _mockClient;
-    private readonly Mock<IConfiguration> _mockConfiguration;
+    private readonly Mock<IMongoDatabase> _mockDatabase = new();
     private readonly PortfolioService _service;
 
     public PortfolioServiceTests()
     {
-        _mockClient = new Mock<IMongoClient>();
-        _mockConfiguration = new Mock<IConfiguration>();
-        var mockDatabase = new Mock<IMongoDatabase>();
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["MongoDb:DatabaseName"] = "test_db" })
+            .Build();
 
-        _mockConfiguration.Setup(c => c.GetValue<string>("MongoDb:DatabaseName")).Returns("test_db");
-        _mockClient.Setup(c => c.GetDatabase("test_db", null)).Returns(mockDatabase.Object);
+        var mockClient = new Mock<IMongoClient>();
+        mockClient.Setup(c => c.GetDatabase("test_db", null)).Returns(_mockDatabase.Object);
 
-        _service = new PortfolioService(_mockClient.Object, _mockConfiguration.Object);
+        _service = new PortfolioService(mockClient.Object, configuration);
     }
 
-    [Fact]
-    public async Task GetExperiencesAsync_ReturnsAllExperiences()
+    private Mock<IMongoCollection<T>> SetupCollection<T>(string name, IEnumerable<T>? findResults = null)
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Experience>>();
-        var experiences = new List<Experience>
-        {
-            new Experience { Id = "1", Title = "Developer" },
-            new Experience { Id = "2", Title = "Senior Developer" }
-        };
-        var mockCursor = new Mock<IAsyncCursor<Experience>>();
-        mockCursor.Setup(c => c.Current).Returns(experiences);
+        var mockCollection = new Mock<IMongoCollection<T>>();
+        var items = (findResults ?? Enumerable.Empty<T>()).ToList();
+
+        var mockCursor = new Mock<IAsyncCursor<T>>();
+        mockCursor.Setup(c => c.Current).Returns(items);
         mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
         mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
 
-        mockCollection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<Experience>>(), It.IsAny<FindOptions<Experience>>(), It.IsAny<CancellationToken>()))
+        mockCollection
+            .Setup(c => c.FindAsync(It.IsAny<FilterDefinition<T>>(), It.IsAny<FindOptions<T, T>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Experience>("experiences", null)).Returns(mockCollection.Object);
 
-        // Use reflection to set the private _database field
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
+        _mockDatabase.Setup(d => d.GetCollection<T>(name, null)).Returns(mockCollection.Object);
+        return mockCollection;
+    }
 
-        // Act
+    [Fact]
+    public void Constructor_UsesDefaultDatabaseName_WhenNotConfigured()
+    {
+        var mockClient = new Mock<IMongoClient>();
+        mockClient.Setup(c => c.GetDatabase("portfolio_db", null)).Returns(_mockDatabase.Object);
+
+        _ = new PortfolioService(mockClient.Object, new ConfigurationBuilder().Build());
+
+        mockClient.Verify(c => c.GetDatabase("portfolio_db", null), Times.Once);
+    }
+
+    // Experiences
+
+    [Fact]
+    public async Task GetExperiencesAsync_ReturnsAll()
+    {
+        SetupCollection("experiences", new[] { TestData.Experience("1"), TestData.Experience("2", "Senior Developer") });
+
         var result = await _service.GetExperiencesAsync();
 
-        // Assert
         result.Should().HaveCount(2);
-        result.First().Title.Should().Be("Developer");
+        result[0].Title.Should().Be("Developer");
     }
 
     [Fact]
-    public async Task GetExperienceByIdAsync_ReturnsExperience_WhenFound()
+    public async Task GetExperienceByIdAsync_ReturnsItem_WhenFound()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Experience>>();
-        var experience = new Experience { Id = "1", Title = "Developer" };
-        var experiences = new List<Experience> { experience };
-        var mockCursor = new Mock<IAsyncCursor<Experience>>();
-        mockCursor.Setup(c => c.Current).Returns(experiences);
-        mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
-        mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        SetupCollection("experiences", new[] { TestData.Experience("1") });
 
-        mockCollection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<Experience>>(), It.IsAny<FindOptions<Experience>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Experience>("experiences", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         var result = await _service.GetExperienceByIdAsync("1");
 
-        // Assert
         result.Should().NotBeNull();
         result!.Id.Should().Be("1");
     }
 
     [Fact]
-    public async Task CreateExperienceAsync_AddsExperienceToDatabase()
+    public async Task GetExperienceByIdAsync_ReturnsNull_WhenMissing()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Experience>>();
-        var experience = new Experience { Title = "Developer", Company = "Tech Corp" };
+        SetupCollection<Experience>("experiences");
 
-        mockDatabase.Setup(d => d.GetCollection<Experience>("experiences", null)).Returns(mockCollection.Object);
+        var result = await _service.GetExperienceByIdAsync("999");
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        var result = await _service.CreateExperienceAsync(experience);
-
-        // Assert
-        mockCollection.Verify(c => c.InsertOneAsync(experience, null, It.IsAny<CancellationToken>()), Times.Once);
-        result.Should().Be(experience);
+        result.Should().BeNull();
     }
 
     [Fact]
-    public async Task UpdateExperienceAsync_UpdatesExperienceInDatabase()
+    public async Task CreateExperienceAsync_InsertsDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Experience>>();
-        var experience = new Experience { Id = "1", Title = "Senior Developer", Company = "Tech Corp" };
+        var collection = SetupCollection<Experience>("experiences");
+        var item = TestData.Experience();
 
-        mockDatabase.Setup(d => d.GetCollection<Experience>("experiences", null)).Returns(mockCollection.Object);
+        await _service.CreateExperienceAsync(item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        await _service.UpdateExperienceAsync("1", experience);
-
-        // Assert
-        mockCollection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Experience>>(), experience, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.InsertOneAsync(item, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task DeleteExperienceAsync_DeletesExperienceFromDatabase()
+    public async Task UpdateExperienceAsync_ReplacesDocument_AndBumpsUpdatedAt()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Experience>>();
+        var collection = SetupCollection<Experience>("experiences");
+        var item = TestData.Experience("1");
+        item.UpdatedAt = DateTime.UtcNow.AddDays(-1);
 
-        mockDatabase.Setup(d => d.GetCollection<Experience>("experiences", null)).Returns(mockCollection.Object);
+        await _service.UpdateExperienceAsync("1", item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
+        item.UpdatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        collection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Experience>>(), item, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
 
-        // Act
+    [Fact]
+    public async Task DeleteExperienceAsync_DeletesDocument()
+    {
+        var collection = SetupCollection<Experience>("experiences");
+
         await _service.DeleteExperienceAsync("1");
 
-        // Assert
-        mockCollection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Experience>>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Experience>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // Skills
+
     [Fact]
-    public async Task GetSkillsAsync_ReturnsAllSkills()
+    public async Task GetSkillsAsync_ReturnsAll()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Skill>>();
-        var skills = new List<Skill>
-        {
-            new Skill { Id = "1", Name = "C#", Proficiency = 90 },
-            new Skill { Id = "2", Name = "JavaScript", Proficiency = 85 }
-        };
-        var mockCursor = new Mock<IAsyncCursor<Skill>>();
-        mockCursor.Setup(c => c.Current).Returns(skills);
-        mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
-        mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        SetupCollection("skills", new[] { TestData.Skill("1"), TestData.Skill("2", "JavaScript") });
 
-        mockCollection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<Skill>>(), It.IsAny<FindOptions<Skill>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Skill>("skills", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         var result = await _service.GetSkillsAsync();
 
-        // Assert
         result.Should().HaveCount(2);
-        result.First().Name.Should().Be("C#");
     }
 
     [Fact]
-    public async Task GetSkillByIdAsync_ReturnsSkill_WhenFound()
+    public async Task GetSkillByIdAsync_ReturnsItem_WhenFound()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Skill>>();
-        var skill = new Skill { Id = "1", Name = "C#", Proficiency = 90 };
-        var skills = new List<Skill> { skill };
-        var mockCursor = new Mock<IAsyncCursor<Skill>>();
-        mockCursor.Setup(c => c.Current).Returns(skills);
-        mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
-        mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        SetupCollection("skills", new[] { TestData.Skill("1") });
 
-        mockCollection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<Skill>>(), It.IsAny<FindOptions<Skill>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Skill>("skills", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         var result = await _service.GetSkillByIdAsync("1");
 
-        // Assert
-        result.Should().NotBeNull();
-        result!.Id.Should().Be("1");
-        result.Name.Should().Be("C#");
+        result!.Name.Should().Be("C#");
     }
 
     [Fact]
-    public async Task UpdateSkillAsync_UpdatesSkillInDatabase()
+    public async Task CreateSkillAsync_InsertsDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Skill>>();
-        var skill = new Skill { Id = "1", Name = "C#", Proficiency = 95 };
+        var collection = SetupCollection<Skill>("skills");
+        var item = TestData.Skill();
 
-        mockDatabase.Setup(d => d.GetCollection<Skill>("skills", null)).Returns(mockCollection.Object);
+        await _service.CreateSkillAsync(item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        await _service.UpdateSkillAsync("1", skill);
-
-        // Assert
-        mockCollection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Skill>>(), skill, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.InsertOneAsync(item, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task DeleteSkillAsync_DeletesSkillFromDatabase()
+    public async Task UpdateSkillAsync_ReplacesDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Skill>>();
+        var collection = SetupCollection<Skill>("skills");
+        var item = TestData.Skill("1");
 
-        mockDatabase.Setup(d => d.GetCollection<Skill>("skills", null)).Returns(mockCollection.Object);
+        await _service.UpdateSkillAsync("1", item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
+        collection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Skill>>(), item, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
 
-        // Act
+    [Fact]
+    public async Task DeleteSkillAsync_DeletesDocument()
+    {
+        var collection = SetupCollection<Skill>("skills");
+
         await _service.DeleteSkillAsync("1");
 
-        // Assert
-        mockCollection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Skill>>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Skill>>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // Projects
+
+    [Fact]
+    public async Task GetProjectsAsync_ReturnsAll()
+    {
+        SetupCollection("projects", new[] { TestData.Project("1"), TestData.Project("2", "E-commerce App") });
+
+        var result = await _service.GetProjectsAsync();
+
+        result.Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task GetProjectByIdAsync_ReturnsProject_WhenFound()
+    public async Task GetProjectByIdAsync_ReturnsItem_WhenFound()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Project>>();
-        var project = new Project { Id = "1", Title = "Portfolio Website", Description = "Personal portfolio" };
-        var projects = new List<Project> { project };
-        var mockCursor = new Mock<IAsyncCursor<Project>>();
-        mockCursor.Setup(c => c.Current).Returns(projects);
-        mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
-        mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        SetupCollection("projects", new[] { TestData.Project("1") });
 
-        mockCollection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<Project>>(), It.IsAny<FindOptions<Project>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Project>("projects", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         var result = await _service.GetProjectByIdAsync("1");
 
-        // Assert
-        result.Should().NotBeNull();
-        result!.Id.Should().Be("1");
-        result.Title.Should().Be("Portfolio Website");
+        result!.Title.Should().Be("Portfolio Website");
     }
 
     [Fact]
-    public async Task CreateProjectAsync_AddsProjectToDatabase()
+    public async Task CreateProjectAsync_InsertsDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Project>>();
-        var project = new Project { Title = "E-commerce App", Description = "Online shopping platform" };
+        var collection = SetupCollection<Project>("projects");
+        var item = TestData.Project();
 
-        mockDatabase.Setup(d => d.GetCollection<Project>("projects", null)).Returns(mockCollection.Object);
+        await _service.CreateProjectAsync(item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        var result = await _service.CreateProjectAsync(project);
-
-        // Assert
-        mockCollection.Verify(c => c.InsertOneAsync(project, null, It.IsAny<CancellationToken>()), Times.Once);
-        result.Should().Be(project);
+        collection.Verify(c => c.InsertOneAsync(item, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task UpdateProjectAsync_UpdatesProjectInDatabase()
+    public async Task UpdateProjectAsync_ReplacesDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Project>>();
-        var project = new Project { Id = "1", Title = "Updated Project", Description = "Updated description" };
+        var collection = SetupCollection<Project>("projects");
+        var item = TestData.Project("1");
 
-        mockDatabase.Setup(d => d.GetCollection<Project>("projects", null)).Returns(mockCollection.Object);
+        await _service.UpdateProjectAsync("1", item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        await _service.UpdateProjectAsync("1", project);
-
-        // Assert
-        mockCollection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Project>>(), project, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Project>>(), item, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task DeleteProjectAsync_DeletesProjectFromDatabase()
+    public async Task DeleteProjectAsync_DeletesDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Project>>();
+        var collection = SetupCollection<Project>("projects");
 
-        mockDatabase.Setup(d => d.GetCollection<Project>("projects", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         await _service.DeleteProjectAsync("1");
 
-        // Assert
-        mockCollection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Project>>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Project>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // Contacts
+
     [Fact]
-    public async Task GetContactsAsync_ReturnsAllContacts_SortedByCreatedDate()
+    public async Task GetContactsAsync_ReturnsAll_WithDescendingCreatedAtSort()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Contact>>();
-        var contacts = new List<Contact>
-        {
-            new Contact { Id = "1", Name = "John Doe", CreatedAt = DateTime.UtcNow.AddDays(-1) },
-            new Contact { Id = "2", Name = "Jane Smith", CreatedAt = DateTime.UtcNow }
-        };
-        var mockCursor = new Mock<IAsyncCursor<Contact>>();
-        mockCursor.Setup(c => c.Current).Returns(contacts);
-        mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
-        mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        var collection = SetupCollection("contacts", new[] { TestData.Contact("2"), TestData.Contact("1") });
 
-        mockCollection.Setup(c => c.Find(It.IsAny<FilterDefinition<Contact>>(), It.IsAny<FindOptions>()))
-            .Returns(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Contact>("contacts", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         var result = await _service.GetContactsAsync();
 
-        // Assert
         result.Should().HaveCount(2);
-        result.First().Name.Should().Be("John Doe");
+        collection.Verify(c => c.FindAsync(
+            It.IsAny<FilterDefinition<Contact>>(),
+            It.Is<FindOptions<Contact, Contact>>(o => o.Sort != null),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task GetContactByIdAsync_ReturnsContact_WhenFound()
+    public async Task GetContactByIdAsync_ReturnsItem_WhenFound()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Contact>>();
-        var contact = new Contact { Id = "1", Name = "John Doe", Email = "john@example.com" };
-        var contacts = new List<Contact> { contact };
-        var mockCursor = new Mock<IAsyncCursor<Contact>>();
-        mockCursor.Setup(c => c.Current).Returns(contacts);
-        mockCursor.SetupSequence(c => c.MoveNext(It.IsAny<CancellationToken>())).Returns(true).Returns(false);
-        mockCursor.SetupSequence(c => c.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true).ReturnsAsync(false);
+        SetupCollection("contacts", new[] { TestData.Contact("1") });
 
-        mockCollection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<Contact>>(), It.IsAny<FindOptions<Contact>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(mockCursor.Object);
-        mockDatabase.Setup(d => d.GetCollection<Contact>("contacts", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         var result = await _service.GetContactByIdAsync("1");
 
-        // Assert
-        result.Should().NotBeNull();
-        result!.Id.Should().Be("1");
-        result.Name.Should().Be("John Doe");
+        result!.Email.Should().Be("john@example.com");
     }
 
     [Fact]
-    public async Task CreateContactAsync_AddsContactToDatabase()
+    public async Task CreateContactAsync_InsertsDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Contact>>();
-        var contact = new Contact { Name = "John Doe", Email = "john@example.com", Message = "Hello!" };
+        var collection = SetupCollection<Contact>("contacts");
+        var item = TestData.Contact();
 
-        mockDatabase.Setup(d => d.GetCollection<Contact>("contacts", null)).Returns(mockCollection.Object);
+        await _service.CreateContactAsync(item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        await _service.CreateContactAsync(contact);
-
-        // Assert
-        mockCollection.Verify(c => c.InsertOneAsync(contact, null, It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.InsertOneAsync(item, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task UpdateContactAsync_UpdatesContactInDatabase()
+    public async Task UpdateContactAsync_ReplacesDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Contact>>();
-        var contact = new Contact { Id = "1", Name = "John Doe", Email = "john@example.com", Message = "Updated message" };
+        var collection = SetupCollection<Contact>("contacts");
+        var item = TestData.Contact("1");
 
-        mockDatabase.Setup(d => d.GetCollection<Contact>("contacts", null)).Returns(mockCollection.Object);
+        await _service.UpdateContactAsync("1", item);
 
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
-        await _service.UpdateContactAsync("1", contact);
-
-        // Assert
-        mockCollection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Contact>>(), contact, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.ReplaceOneAsync(It.IsAny<FilterDefinition<Contact>>(), item, It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task DeleteContactAsync_DeletesContactFromDatabase()
+    public async Task DeleteContactAsync_DeletesDocument()
     {
-        // Arrange
-        var mockDatabase = new Mock<IMongoDatabase>();
-        var mockCollection = new Mock<IMongoCollection<Contact>>();
+        var collection = SetupCollection<Contact>("contacts");
 
-        mockDatabase.Setup(d => d.GetCollection<Contact>("contacts", null)).Returns(mockCollection.Object);
-
-        var databaseField = typeof(PortfolioService).GetField("_database", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        databaseField?.SetValue(_service, mockDatabase.Object);
-
-        // Act
         await _service.DeleteContactAsync("1");
 
-        // Assert
-        mockCollection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Contact>>(), It.IsAny<CancellationToken>()), Times.Once);
+        collection.Verify(c => c.DeleteOneAsync(It.IsAny<FilterDefinition<Contact>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

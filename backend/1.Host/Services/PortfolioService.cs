@@ -3,7 +3,7 @@ using PortfolioAPI.Models;
 
 namespace PortfolioAPI.Services
 {
-    public class PortfolioService
+    public class PortfolioService : IPortfolioService
     {
         private readonly IMongoDatabase _database;
 

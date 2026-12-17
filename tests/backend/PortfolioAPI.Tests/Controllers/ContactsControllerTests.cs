@@ -11,127 +11,143 @@ namespace PortfolioAPI.Tests.Controllers;
 
 public class ContactsControllerTests
 {
-    private readonly Mock<PortfolioService> _mockService;
-    private readonly Mock<EmailService> _mockEmailService;
-    private readonly Mock<ILogger<ContactsController>> _mockLogger;
+    private readonly Mock<IPortfolioService> _mockService = new();
+    private readonly Mock<IEmailService> _mockEmailService = new();
     private readonly ContactsController _controller;
 
     public ContactsControllerTests()
     {
-        _mockService = new Mock<PortfolioService>();
-        _mockEmailService = new Mock<EmailService>();
-        _mockLogger = new Mock<ILogger<ContactsController>>();
-        _controller = new ContactsController(_mockService.Object, _mockEmailService.Object, _mockLogger.Object);
+        _controller = new ContactsController(
+            _mockService.Object,
+            _mockEmailService.Object,
+            Mock.Of<ILogger<ContactsController>>());
     }
 
     [Fact]
     public async Task GetAll_ReturnsOkResult_WithListOfContacts()
     {
-        // Arrange
-        var contacts = new List<Contact>
-        {
-            new Contact { Id = "1", Name = "John Doe", Email = "john@example.com" },
-            new Contact { Id = "2", Name = "Jane Smith", Email = "jane@example.com" }
-        };
+        var contacts = new List<Contact> { TestData.Contact("1"), TestData.Contact("2", "Jane Smith", "jane@example.com") };
         _mockService.Setup(s => s.GetContactsAsync()).ReturnsAsync(contacts);
 
-        // Act
         var result = await _controller.GetAll();
 
-        // Assert
         var okResult = result.Result.Should().BeOfType<OkObjectResult>().Subject;
-        var returnedContacts = okResult.Value.Should().BeAssignableTo<List<Contact>>().Subject;
-        returnedContacts.Should().HaveCount(2);
+        okResult.Value.Should().BeAssignableTo<List<Contact>>().Which.Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task Create_ReturnsCreatedAtAction_WithNewContact()
+    public async Task GetAll_Returns500_WhenServiceThrows()
     {
-        // Arrange
-        var newContact = new Contact { Name = "John Doe", Email = "john@example.com", Message = "Hello!" };
-        var createdContact = new Contact { Id = "1", Name = "John Doe", Email = "john@example.com", Message = "Hello!" };
-        _mockService.Setup(s => s.CreateContactAsync(newContact)).ReturnsAsync(createdContact);
-        _mockEmailService.Setup(e => e.SendContactNotificationAsync(createdContact)).Returns(Task.CompletedTask);
-
-        // Act
-        var result = await _controller.Create(newContact);
-
-        // Assert
-        var createdResult = result.Result.Should().BeOfType<CreatedAtActionResult>().Subject;
-        createdResult.ActionName.Should().Be("GetAll");
-        var returnedContact = createdResult.Value.Should().BeOfType<Contact>().Subject;
-        returnedContact.Id.Should().Be("1");
-        _mockEmailService.Verify(e => e.SendContactNotificationAsync(createdContact), Times.Once);
-    }
-
-    [Fact]
-    public async Task Create_ReturnsBadRequest_WhenModelIsInvalid()
-    {
-        // Arrange
-        _controller.ModelState.AddModelError("Email", "Required");
-
-        // Act
-        var result = await _controller.Create(new Contact());
-
-        // Assert
-        result.Result.Should().BeOfType<BadRequestObjectResult>();
-    }
-
-    [Fact]
-    public async Task Create_ReturnsBadRequest_WhenContactIsNull()
-    {
-        // Act
-        var result = await _controller.Create(null!);
-
-        // Assert
-        result.Result.Should().BeOfType<BadRequestObjectResult>();
-    }
-
-    [Fact]
-    public async Task Create_HandlesEmailServiceException()
-    {
-        // Arrange
-        var newContact = new Contact { Name = "John Doe", Email = "john@example.com", Message = "Hello!" };
-        var createdContact = new Contact { Id = "1", Name = "John Doe", Email = "john@example.com", Message = "Hello!" };
-        _mockService.Setup(s => s.CreateContactAsync(newContact)).ReturnsAsync(createdContact);
-        _mockEmailService.Setup(e => e.SendContactNotificationAsync(createdContact)).ThrowsAsync(new Exception("Email service failed"));
-
-        // Act
-        var result = await _controller.Create(newContact);
-
-        // Assert
-        // Should still succeed even if email fails
-        var createdResult = result.Result.Should().BeOfType<CreatedAtActionResult>().Subject;
-        createdResult.Value.Should().BeOfType<Contact>();
-        _mockService.Verify(s => s.CreateContactAsync(newContact), Times.Once);
-    }
-
-    [Fact]
-    public async Task Create_HandlesServiceException()
-    {
-        // Arrange
-        var newContact = new Contact { Name = "John Doe", Email = "john@example.com", Message = "Hello!" };
-        _mockService.Setup(s => s.CreateContactAsync(newContact)).ThrowsAsync(new Exception("Database error"));
-
-        // Act
-        var result = await _controller.Create(newContact);
-
-        // Assert
-        result.Result.Should().BeOfType<ObjectResult>()
-            .Which.StatusCode.Should().Be(500);
-    }
-
-    [Fact]
-    public async Task GetAll_HandlesExceptionFromService()
-    {
-        // Arrange
         _mockService.Setup(s => s.GetContactsAsync()).ThrowsAsync(new Exception("Database connection failed"));
 
-        // Act
         var result = await _controller.GetAll();
 
-        // Assert
-        result.Result.Should().BeOfType<ObjectResult>()
-            .Which.StatusCode.Should().Be(500);
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task SubmitContactForm_SavesContactAndSendsEmail()
+    {
+        var contact = TestData.Contact();
+
+        var result = await _controller.SubmitContactForm(contact);
+
+        var createdResult = result.Result.Should().BeOfType<CreatedAtActionResult>().Subject;
+        createdResult.ActionName.Should().Be(nameof(ContactsController.GetAll));
+        createdResult.Value.Should().BeSameAs(contact);
+        _mockService.Verify(s => s.CreateContactAsync(contact), Times.Once);
+        _mockEmailService.Verify(e => e.SendContactFormEmailAsync(
+            contact.Name, contact.Email, contact.Subject, contact.Message, contact.Phone), Times.Once);
+    }
+
+    [Fact]
+    public async Task SubmitContactForm_ReturnsBadRequest_WhenModelIsInvalid()
+    {
+        _controller.ModelState.AddModelError("Email", "Required");
+
+        var result = await _controller.SubmitContactForm(TestData.Contact());
+
+        result.Result.Should().BeOfType<BadRequestObjectResult>();
+        _mockService.Verify(s => s.CreateContactAsync(It.IsAny<Contact>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitContactForm_Returns500_WhenServiceThrows()
+    {
+        var contact = TestData.Contact();
+        _mockService.Setup(s => s.CreateContactAsync(contact)).ThrowsAsync(new Exception("Database error"));
+
+        var result = await _controller.SubmitContactForm(contact);
+
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+        _mockEmailService.Verify(e => e.SendContactFormEmailAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitContactForm_Returns500_WhenEmailFails()
+    {
+        var contact = TestData.Contact();
+        _mockEmailService
+            .Setup(e => e.SendContactFormEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()))
+            .ThrowsAsync(new Exception("SMTP failed"));
+
+        var result = await _controller.SubmitContactForm(contact);
+
+        result.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(500);
+        _mockService.Verify(s => s.CreateContactAsync(contact), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkAsRead_SetsIsReadAndReturnsNoContent()
+    {
+        var contact = TestData.Contact("1");
+        _mockService.Setup(s => s.GetContactByIdAsync("1")).ReturnsAsync(contact);
+
+        var result = await _controller.MarkAsRead("1");
+
+        result.Should().BeOfType<NoContentResult>();
+        contact.IsRead.Should().BeTrue();
+        _mockService.Verify(s => s.UpdateContactAsync("1", contact), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkAsRead_ReturnsNotFound_WhenContactDoesNotExist()
+    {
+        _mockService.Setup(s => s.GetContactByIdAsync("999")).ReturnsAsync((Contact?)null);
+
+        var result = await _controller.MarkAsRead("999");
+
+        result.Should().BeOfType<NotFoundResult>();
+    }
+
+    [Fact]
+    public async Task MarkAsRead_ReturnsBadRequest_WhenIdIsEmpty()
+    {
+        var result = await _controller.MarkAsRead("");
+
+        result.Should().BeOfType<BadRequestObjectResult>();
+    }
+
+    [Fact]
+    public async Task Delete_ReturnsNoContent_WhenDeleteSuccessful()
+    {
+        _mockService.Setup(s => s.GetContactByIdAsync("1")).ReturnsAsync(TestData.Contact("1"));
+
+        var result = await _controller.Delete("1");
+
+        result.Should().BeOfType<NoContentResult>();
+        _mockService.Verify(s => s.DeleteContactAsync("1"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Delete_ReturnsNotFound_WhenContactDoesNotExist()
+    {
+        _mockService.Setup(s => s.GetContactByIdAsync("999")).ReturnsAsync((Contact?)null);
+
+        var result = await _controller.Delete("999");
+
+        result.Should().BeOfType<NotFoundResult>();
+        _mockService.Verify(s => s.DeleteContactAsync(It.IsAny<string>()), Times.Never);
     }
 }

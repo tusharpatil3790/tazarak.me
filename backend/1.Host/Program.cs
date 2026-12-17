@@ -57,7 +57,7 @@ catch (Exception ex)
     Console.Error.WriteLine($"[startup][ERROR] Failed to create MongoDB client: {ex}");
     throw;
 }
-builder.Services.AddScoped<PortfolioAPI.Services.PortfolioService>();
+builder.Services.AddScoped<PortfolioAPI.Services.IPortfolioService, PortfolioAPI.Services.PortfolioService>();
 
 // Email Service Configuration
 builder.Services.AddScoped<PortfolioAPI.Services.IEmailService, PortfolioAPI.Services.EmailService>();

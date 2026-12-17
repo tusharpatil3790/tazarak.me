@@ -8,12 +8,12 @@ namespace PortfolioAPI.Controllers
     [Route("api/[controller]")]
     public class ContactsController : ControllerBase
     {
-        private readonly PortfolioService _service;
+        private readonly IPortfolioService _service;
         private readonly IEmailService _emailService;
         private readonly ILogger<ContactsController> _logger;
 
         public ContactsController(
-            PortfolioService service,
+            IPortfolioService service,
             IEmailService emailService,
             ILogger<ContactsController> logger)
         {

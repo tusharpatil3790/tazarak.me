@@ -23,32 +23,29 @@ jobs:
         dotnet-version: 10.0.x
 
     - name: Restore backend dependencies
-      run: dotnet restore  
-      working-directory: ./
+      run: dotnet restore tazarak.me.sln
 
     - name: Build backend
-      run: dotnet build --configuration Release --no-restore
-      working-directory: ./
+      run: dotnet build tazarak.me.sln --configuration Release --no-restore
 
     - name: Run backend tests
-      run: dotnet test --configuration Release --no-build --verbosity normal --collect:"XPlat Code Coverage"
-      working-directory: ./
+      run: dotnet test tazarak.me.sln --configuration Release --no-build --verbosity normal --collect:"XPlat Code Coverage"
 
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '20'
         cache: 'npm'
-        cache-dependency-path: ./tazarak.me/frontend/package-lock.json
+        cache-dependency-path: ./frontend/package-lock.json
 
     - name: Install frontend dependencies
       run: |
-        if [ -f "./tazarak.me/frontend/package.json" ]; then
+        if [ -f "package.json" ]; then
           npm ci
         else
           echo "No package.json found, skipping npm install"
         fi
-      working-directory: ./tazarak.me/frontend
+      working-directory: ./frontend
 
     - name: Validate frontend files
       run: |
@@ -59,19 +56,19 @@ jobs:
           echo "❌ Missing frontend files"
           exit 1
         fi
-      working-directory: ./tazarak.me/frontend
+      working-directory: ./frontend
 
     - name: Upload test results
       uses: actions/upload-artifact@v4
       if: always()
       with:
         name: test-results
-        path: ./tazarak.me/tests/**/TestResults/
+        path: ./tests/**/TestResults/
 
     - name: Upload coverage reports
       uses: codecov/codecov-action@v4
       if: success()
       with:
-        file: ./tazarak.me/tests/**/coverage.cobertura.xml
+        files: ./tests/**/coverage.cobertura.xml
         flags: backend
         name: codecov-backend

@@ -1,4 +1,3 @@
-using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -7,113 +6,55 @@ using Xunit;
 
 namespace PortfolioAPI.Tests.Services;
 
+// These tests only cover configuration validation, which fails before any SMTP connection is attempted.
 public class EmailServiceTests
 {
-    private readonly Mock<IConfiguration> _mockConfiguration;
-    private readonly Mock<ILogger<EmailService>> _mockLogger;
-    private readonly EmailService _emailService;
-
-    public EmailServiceTests()
+    private static readonly Dictionary<string, string?> FullSettings = new()
     {
-        _mockConfiguration = new Mock<IConfiguration>();
-        _mockLogger = new Mock<ILogger<EmailService>>();
-        _emailService = new EmailService(_mockConfiguration.Object, _mockLogger.Object);
+        ["EmailSettings:SmtpHost"] = "smtp.example.invalid",
+        ["EmailSettings:SmtpPort"] = "587",
+        ["EmailSettings:SmtpUsername"] = "test@example.com",
+        ["EmailSettings:SmtpPassword"] = "password",
+        ["EmailSettings:FromEmail"] = "noreply@example.com",
+        ["EmailSettings:FromName"] = "Portfolio",
+        ["EmailSettings:AdminEmail"] = "admin@example.com",
+    };
 
-        // Setup default configuration
-        SetupDefaultConfiguration();
+    private static EmailService CreateService(params string[] keysToRemove)
+    {
+        var settings = new Dictionary<string, string?>(FullSettings);
+        foreach (var key in keysToRemove)
+        {
+            settings.Remove($"EmailSettings:{key}");
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        return new EmailService(configuration, Mock.Of<ILogger<EmailService>>());
     }
 
-    private void SetupDefaultConfiguration()
+    [Theory]
+    [InlineData("SmtpHost")]
+    [InlineData("SmtpUsername")]
+    [InlineData("SmtpPassword")]
+    [InlineData("FromEmail")]
+    public async Task SendEmailAsync_Throws_WhenRequiredSettingMissing(string missingKey)
     {
-        var emailSettings = new Mock<IConfigurationSection>();
-        emailSettings.Setup(x => x["SmtpHost"]).Returns("smtp.gmail.com");
-        emailSettings.Setup(x => x["SmtpPort"]).Returns("587");
-        emailSettings.Setup(x => x["SmtpUsername"]).Returns("test@example.com");
-        emailSettings.Setup(x => x["SmtpPassword"]).Returns("password");
-        emailSettings.Setup(x => x["FromEmail"]).Returns("noreply@example.com");
-        emailSettings.Setup(x => x["FromName"]).Returns("Portfolio");
-        emailSettings.Setup(x => x["AdminEmail"]).Returns("admin@example.com");
+        var service = CreateService(missingKey);
 
-        _mockConfiguration.Setup(x => x.GetSection("EmailSettings")).Returns(emailSettings.Object);
-    }
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SendEmailAsync("recipient@example.com", "Subject", "<p>Body</p>"));
 
-    [Fact]
-    public async Task SendEmailAsync_SendsEmailSuccessfully()
-    {
-        // Arrange
-        var toEmail = "recipient@example.com";
-        var subject = "Test Subject";
-        var htmlContent = "<h1>Test Content</h1>";
-
-        // Act & Assert
-        // Note: This test would require mocking SmtpClient which is difficult
-        // In a real scenario, you might use a test email service or mock the SMTP client
-        // For now, we'll test that the method doesn't throw configuration errors
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _emailService.SendEmailAsync(toEmail, subject, htmlContent));
+        Assert.Contains(missingKey, ex.Message);
     }
 
     [Fact]
-    public async Task SendEmailAsync_ThrowsException_WhenSmtpHostNotConfigured()
+    public async Task SendContactFormEmailAsync_Throws_WhenAdminEmailMissing()
     {
-        // Arrange
-        var emailSettings = new Mock<IConfigurationSection>();
-        emailSettings.Setup(x => x["SmtpHost"]).Returns((string?)null);
-        _mockConfiguration.Setup(x => x.GetSection("EmailSettings")).Returns(emailSettings.Object);
+        var service = CreateService("AdminEmail");
 
-        var emailService = new EmailService(_mockConfiguration.Object, _mockLogger.Object);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SendContactFormEmailAsync("John Doe", "john@example.com", "Hello", "Message", "+1234567890"));
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            emailService.SendEmailAsync("test@example.com", "Subject", "Content"));
-    }
-
-    [Fact]
-    public async Task SendEmailAsync_ThrowsException_WhenSmtpUsernameNotConfigured()
-    {
-        // Arrange
-        var emailSettings = new Mock<IConfigurationSection>();
-        emailSettings.Setup(x => x["SmtpHost"]).Returns("smtp.gmail.com");
-        emailSettings.Setup(x => x["SmtpPort"]).Returns("587");
-        emailSettings.Setup(x => x["SmtpUsername"]).Returns((string?)null);
-        _mockConfiguration.Setup(x => x.GetSection("EmailSettings")).Returns(emailSettings.Object);
-
-        var emailService = new EmailService(_mockConfiguration.Object, _mockLogger.Object);
-
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            emailService.SendEmailAsync("test@example.com", "Subject", "Content"));
-    }
-
-    [Fact]
-    public async Task SendContactFormEmailAsync_SendsBothAdminAndConfirmationEmails()
-    {
-        // Arrange
-        var name = "John Doe";
-        var email = "john@example.com";
-        var subject = "Project Inquiry";
-        var message = "I am interested in your services.";
-        var phone = "+1234567890";
-
-        // Act & Assert
-        // This would require extensive mocking of the SendEmailAsync method
-        // In practice, you might want to extract email sending to an interface
-        // that can be easily mocked, or use an email testing service
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _emailService.SendContactFormEmailAsync(name, email, subject, message, phone));
-    }
-
-    [Fact]
-    public async Task SendContactFormEmailAsync_WorksWithoutPhoneNumber()
-    {
-        // Arrange
-        var name = "Jane Smith";
-        var email = "jane@example.com";
-        var subject = "Hello";
-        var message = "Just saying hello!";
-
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _emailService.SendContactFormEmailAsync(name, email, subject, message));
+        Assert.Contains("AdminEmail", ex.Message);
     }
 }
